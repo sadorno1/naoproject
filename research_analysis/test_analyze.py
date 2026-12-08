@@ -47,6 +47,7 @@ class AnalysisTests(unittest.TestCase):
         self.assertEqual(s["observed_speech_thanks"], 1)
         self.assertIsNone(s["interview_speech_please"])
         self.assertTrue(any(m["excerpt"].startswith("Please help") for m in result["matches"]))
+        self.assertFalse(any(r["role"] == "robot" for name in ("utterances", "speech", "matches") for r in result[name]))
         self.events[2]["text"] = "displeased thanksgiving"
         self.write_log()
         self.assertEqual(analyze_session(self.log)["summary"]["observed_speech_please"], 0)
@@ -55,6 +56,7 @@ class AnalysisTests(unittest.TestCase):
         interview = self.root / "interview.txt"
         interview.write_text("Researcher: Please tell me more.\nParticipant: Thank you.\nI enjoyed it.\nNAO: Please.\nSpeaker X: Thanks.\n", encoding="utf-8")
         result = analyze_session(self.log, interview)
+        self.assertFalse(any(r["role"] == "robot" for r in result["utterances"]))
         self.assertEqual(result["summary"]["interview_speech_please"], 0)
         self.assertEqual(result["summary"]["interview_speech_thank_you"], 1)
         self.assertEqual(result["summary"]["observed_speech_please"], 2)
@@ -114,6 +116,14 @@ class AnalysisTests(unittest.TestCase):
         export([result], self.root / "out", load_settings())
         with self.assertRaises(ValueError):
             export([result], self.root / "out", load_settings())
+
+    def test_robot_dialogue_is_absent_from_every_export(self):
+        self.events[3]["text"] = "RobotOnlyPhrase7832 please thanks"
+        self.write_log()
+        result = analyze_session(self.log)
+        export([result], self.root / "participant_only", load_settings())
+        for path in (self.root / "participant_only").iterdir():
+            self.assertNotIn("RobotOnlyPhrase7832", path.read_text(encoding="utf-8-sig"))
 
     def test_duplicate_results_are_rejected_for_gui_and_cli(self):
         result = analyze_session(self.log)

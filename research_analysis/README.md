@@ -6,7 +6,7 @@ Copy this entire folder to another researcher's computer, or share the distribut
 
 ## What the two sources mean
 
-- **Robot event log:** recorded behavior during the trial: TALK/check inputs, accepted/ignored presses, photo-check outcomes, recorded participant speech, robot text, completion and timing.
+- **Robot event log:** recorded behavior during the trial: TALK/check inputs, accepted/ignored presses, photo-check outcomes, recorded participant speech, completion and timing. Robot dialogue is omitted.
 - **Post-study interview:** what participants said afterward. The tool counts participant interview language separately from interviewer language and from recorded trial speech. An interview account of an action is not counted as an observed trial action.
 
 The tool does not align interview timestamps to trial timestamps. Never add the trial and interview counts together as if they measured the same interaction.
@@ -23,8 +23,12 @@ On Windows you can use `py gui.py`; on Linux/macOS use `python3 gui.py` if `pyth
 
 1. Select a robot event log (optional).
 2. Select an optional post-study interview `.txt` or `.zip`.
-3. Optionally select custom coding settings.
-4. Choose where to save results and click **Analyze and open report**.
+3. Optionally expand **Customize coding settings** to select your own patterns and speaker aliases.
+4. Choose where to save results and click **Analyze files**. The report opens in your browser; **Open latest report** reopens it afterward.
+
+The desktop interface uses larger high-contrast text, spacious file-selection cards and a scrollable layout for smaller displays. Reports show key metrics first, with separate participant-trial and post-study language tables. Excerpts, data notes and source fingerprints can be expanded when needed.
+
+**Robot dialogue is excluded** from the language tables, utterance exports and keyword matches. Button use, check outcomes and timing remain available. Interviewer language is kept separate from participant language and never included in participant counts.
 
 At least one log or interview is required. With a log plus interview ZIP, the tool selects the single transcript whose filename matches the log's participant ID: `P07` maps to `participant07.txt`. Ambiguous or mismatched IDs stop processing rather than pairing arbitrarily. With no log, all text interviews in the ZIP are analyzed and trial measures remain blank/unknown. The ZIP is read in memory; no files are extracted.
 
@@ -89,7 +93,7 @@ Interviewer: Thank you. Anything else?
 Participant: Thanks for explaining the controls.
 ```
 
-Blank lines are fine; subsequent unlabeled lines continue the preceding speaker's turn. Optional leading timestamps such as `[00:14] Participant: ...` are retained as interview timestamps only. UTF-8 text is supported. Default participant labels include Participant, User, Subject, Interviewee, P07 and Participant07. Interviewer, Researcher and Experimenter map to researcher. NAO/Robot map to robot. Unknown labels and unlabeled opening text stay **unknown** and are excluded from participant counts, with a warning. Review the exported utterances before interpreting results.
+Blank lines are fine; subsequent unlabeled lines continue the preceding speaker's turn. Optional leading timestamps such as `[00:14] Participant: ...` are retained as interview timestamps only. UTF-8 text is supported. Default participant labels include Participant, User, Subject, Interviewee, P07 and Participant07. Interviewer, Researcher and Experimenter map to researcher. NAO/Robot labels are recognized so those turns can be omitted. Unknown labels and unlabeled opening text stay **unknown** and are excluded from participant counts, with a warning. Review the exported utterances before interpreting results.
 
 For names such as Speaker 1/Speaker 2, configure them explicitly. Do not assume which speaker is the participant. `settings.example.json` demonstrates overrides; edit its mappings for your interviews before using:
 
@@ -140,7 +144,7 @@ Topic expressions flag candidate passages about help, confusion, ease/difficulty
 - Session/task durations are copied from `session_end`. Missing end events leave duration/completion unknown; the last timestamp is not substituted.
 - Latency medians use the stages already recorded by the robot software. They are cumulative from each logged stage timer's origin, not differences between adjacent stages or guaranteed user-perceived response times.
 - `feedback_errors` count text-generation/fallback errors, not incorrect participant placements.
-- Robot `robot_utterance` text is logged/generated output; cancelled or failed playback can mean some of it was not heard. `cancelled` is retained when recorded. Duplicate `workflow_feedback` text is not counted as another robot utterance.
+- Robot `robot_utterance` and `workflow_feedback` text are omitted from the language analysis. This does not remove the recorded interaction measures such as button presses, construction checks and latency.
 
 The robot records only speech captured through TALK. A log with one utterance does not prove the participant said nothing else. Missing interviews, missing logs and unknown speakers are not silently coded as zero. Interview-only runs leave trial fields blank and condition unknown. No trial/interview time alignment or self-report-as-behavior inference is performed.
 

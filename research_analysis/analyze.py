@@ -5,14 +5,13 @@ import csv
 from datetime import datetime
 from dataclasses import dataclass
 import hashlib
-import html
 import json
 from pathlib import Path
 import re
 import statistics
 import zipfile
 
-VERSION = "1.0.0"
+VERSION = "1.1.0"
 PHRASES = {
     "please": r"\bplease\b",
     "thank_you": r"\bthank\s+you\b",
@@ -229,7 +228,7 @@ def analyze_session(log_path, interview=None, settings=None, skip_invalid=False)
                            "activity": "legacy", "step_id": "", "check_number": e.get("check"),
                            "check_type": "legacy", "verdict": "yes" if e.get("match") is True else "no",
                            "reason": "Legacy non-match can include uncertainty; inspect original diff."})
-        if e["event"] in ("participant_utterance", "robot_utterance"):
+        if e["event"] == "participant_utterance":
             text = e.get("text") or ""
             if not isinstance(text, str):
                 warnings.append(f"Record {e['_record']}: non-text utterance omitted.")
@@ -242,6 +241,8 @@ def analyze_session(log_path, interview=None, settings=None, skip_invalid=False)
                                "cancelled": e.get("cancelled", False), "word_count": words(text)})
     if interview:
         for entry in read_interview(interview, settings):
+            if entry["role"] == "robot":
+                continue
             utterances.append({**identity, "source": "post_study_interview", "record": entry["record"],
                                "time_s": None, "timestamp": entry["timestamp"], "role": entry["role"],
                                "speaker": entry["speaker"], "activity": "post_study_interview", "step_id": "",
@@ -341,29 +342,8 @@ def export(results, output, settings):
     payload = dict(tool_version=VERSION, generated_at=datetime.now().astimezone().isoformat(),
                    settings=settings, sessions=results)
     (output / "analysis.json").write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
-    sections = []
-    def html_table(items, fields):
-        header = "".join("<th>" + html.escape(k.replace("_", " ")) + "</th>" for k in fields)
-        body = "".join("<tr>" + "".join("<td>" + html.escape(str(item.get(k, ""))) + "</td>" for k in fields) + "</tr>" for item in items)
-        return "<table><thead><tr>" + header + "</tr></thead><tbody>" + body + "</tbody></table>"
-    for result in results:
-        s = result["summary"]
-        rows = "".join(f"<tr><th>{html.escape(str(k))}</th><td>{html.escape(str(v))}</td></tr>" for k, v in s.items())
-        warnings = "".join("<li>" + html.escape(w) + "</li>" for w in result["warnings"])
-        language = html_table(result["speech"], ["source", "role", "utterances", "words", "phrases_please", "phrases_thank_you", "phrases_thanks", "phrases_sorry"])
-        evidence = html_table(result["matches"][:1000], ["source", "role", "record", "group", "category", "matched_text", "excerpt"])
-        sections.append(f"<h2>{html.escape(str(s['participant_id']))}</h2><ul>{warnings}</ul>"
-                        f"<h3>Language by source and speaker</h3>{language}"
-                        f"<details><summary>Review matched excerpts (up to 1,000; full list in matches.csv)</summary>{evidence}</details>"
-                        f"<details><summary>Session metrics and provenance</summary><table>{rows}</table></details>")
-    (output / "report.html").write_text(
-        '<!doctype html><meta charset="utf-8"><title>NAO research analysis</title>'
-        '<style>body{font:16px system-ui;max-width:1100px;margin:40px auto;padding:20px}table{border-collapse:collapse;width:100%}'
-        'th,td{padding:7px;border-bottom:1px solid #ddd;text-align:left;overflow-wrap:anywhere}th{width:45%}</style>'
-        '<h1>NAO research analysis</h1><p>Observed trial behavior and post-study interview language are separate. '
-        'Topic matches are review candidates, not validated qualitative codes or inferred attitudes. '
-        'Open the CSV files for utterances and matched excerpts. No interviews are aligned to trial timestamps.</p>' + "".join(sections),
-        encoding="utf-8")
+    from report_view import render_report
+    (output / "report.html").write_text(render_report(results, VERSION), encoding="utf-8")
     return output / "report.html"
 
 
