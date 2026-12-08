@@ -1,0 +1,15 @@
+{
+  "speaker_aliases": {
+    "Speaker 1": "researcher",
+    "Speaker 2": "participant",
+    "Moderator": "researcher"
+  },
+  "phrases": {
+    "please": "\\bplease\\b",
+    "thank_you": "\\bthank\\s+you\\b",
+    "thanks": "\\bthanks\\b"
+  },
+  "topics": {
+    "robot_listening": "\\blisten\\w*\\b|\\bhear\\w*\\b"
+  }
+}

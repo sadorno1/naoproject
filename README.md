@@ -220,6 +220,8 @@ Tests cover controls, tutorial progression, photo-step advancement, retry behavi
 
 ## Files and logs
 
+For offline analysis of interaction logs and **post-study interviews**, use the portable [NAO Research Analyzer](research_analysis/README.md). It needs only standard Python, includes a file-picker interface and batch commands, and exports CSVs, matched excerpts and an HTML report. Trial observations and interview language remain separate; no API key or robot is needed. Research inputs and generated participant reports are not included in the tool's distribution.
+
 | File or folder | Purpose |
 |---|---|
 | `setup_keys.py` | Hidden-input API key setup |
