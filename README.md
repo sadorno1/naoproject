@@ -8,7 +8,7 @@ The current robot workflow and research analyzer are available on **`main`**; **
 
 [Watch the earlier NAO demo](https://drive.google.com/file/d/1tWsVY2K5dTFUNsXjIQ5FXgopgV_XcIl8/view?usp=sharing)
 
-This video accompanies the earlier "WORKS W VIDEO" version. The current tutorial, foot-bumper controls and three-build workflow are described below.
+This video shows an earlier version of the project. The current tutorial, foot-bumper controls and three-build workflow are described below.
 
 ## Quick start: take photos for upload
 
