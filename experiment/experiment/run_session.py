@@ -20,8 +20,9 @@ def load_fixed_lines(path=config.FIXED_LINES_PATH):
     import json
     with open(path, "r", encoding="utf-8") as f:
         lines = json.load(f)
-    if not lines.get("greeting") or not lines.get("goodbye") or len(lines.get("look", [])) != 3:
-        raise ValueError("fixed_lines.json needs greeting, goodbye and exactly 3 look lines")
+    if (not lines.get("greeting") or not lines.get("goodbye") or not lines.get("early_goodbye")
+            or len(lines.get("look", [])) != 3):
+        raise ValueError("fixed_lines.json needs greeting, goodbye, early_goodbye and exactly 3 look lines")
     return lines
 
 
@@ -48,8 +49,6 @@ def config_snapshot():
 
 class Session:
     def __init__(self, args):
-        from dotenv import load_dotenv
-        from openai import OpenAI
         import vision
         from dialogue import DialogueModel, build_system_prompt
         from nao_proxy import NaoProxy, connect_robot
@@ -61,12 +60,21 @@ class Session:
         self.vision = vision
         self.dry_run = args.dry_run
         self.fixed = load_fixed_lines()
-        self.schema = vision.load_schema()
-        self.target = vision.load_target(schema=self.schema)
-        self.reference_jpeg = (vision.preprocess_image(config.REFERENCE_PHOTO_PATH)
-                               if config.REFERENCE_PHOTO_PATH else None)
-        system_prompt, self.prompt_sha = build_system_prompt()
+        self.workflow = None
+        if not args.legacy_build:
+            from build_workflow import BuildWorkflow, workflow_system_prompt
+            self.workflow = BuildWorkflow(root=args.builds_dir, only=args.activity)
+            system_prompt = workflow_system_prompt()
+            self.prompt_sha = hashlib.sha256(system_prompt.encode("utf-8")).hexdigest()
+        else:
+            self.schema = vision.load_schema()
+            self.target = vision.load_target(schema=self.schema)
+            self.reference_jpeg = (vision.preprocess_image(config.REFERENCE_PHOTO_PATH)
+                                   if config.REFERENCE_PHOTO_PATH else None)
+            system_prompt, self.prompt_sha = build_system_prompt()
 
+        from dotenv import load_dotenv
+        from openai import OpenAI
         load_dotenv(config.DOTENV_PATH)
         self.client = OpenAI()
 
@@ -89,11 +97,12 @@ class Session:
             robot_ip=None if self.dry_run else args.ip,
             naoqi_version=self.nao.naoqi_version(),
             system_prompt_sha256=self.prompt_sha,
-            target_structure_sha256=sha256_file(config.TARGET_STRUCTURE_PATH),
-            target_description_sha256=sha256_file(config.TARGET_DESCRIPTION_PATH),
+            target_structure_sha256=None if self.workflow else sha256_file(config.TARGET_STRUCTURE_PATH),
+            target_description_sha256=None if self.workflow else sha256_file(config.TARGET_DESCRIPTION_PATH),
             fixed_lines_sha256=sha256_file(config.FIXED_LINES_PATH),
-            reference_photo=config.REFERENCE_PHOTO_PATH,
+            reference_photo=None if self.workflow else config.REFERENCE_PHOTO_PATH,
             config=config_snapshot(),
+            workflow_steps=self.workflow.steps if self.workflow else None,
         )
 
         self.dialogue = DialogueModel(self.client, system_prompt)
@@ -120,7 +129,8 @@ class Session:
         self.nao.set_head_pose()
         self.nao.set_eyes(config.EYES_IDLE_RGB)
         print("Preparing cached audio for fixed lines...")
-        self.speech.prepare_fixed([self.fixed["greeting"], *self.fixed["look"], self.fixed["goodbye"]])
+        self.speech.prepare_fixed([self.fixed["greeting"], *self.fixed["look"], self.fixed["goodbye"],
+                                   self.fixed["early_goodbye"]])
         if not self.dry_run:
             subscribed = self.inputs.attach(self.nao)
             self.log.event("sensors_subscribed", keys=subscribed)
@@ -187,7 +197,11 @@ class Session:
         self.task_start = time.perf_counter()
         self.log.event("task_start", t_perf=self.task_start)
 
-        if config.FIRST_STEP_AFTER_GREETING:
+        if self.workflow:
+            self.inputs.set_state("processing")
+            self._announce_step()
+            self.inputs.finish_busy()
+        elif config.FIRST_STEP_AFTER_GREETING:
             self.inputs.set_state("processing")
             self.turn += 1
             timer = StageTimer(self.log, "turn", self.turn)
@@ -229,7 +243,14 @@ class Session:
         self.ended = True
         self.inputs.set_state(ENDED)
         if say_goodbye:
-            self._say_fixed("goodbye", self.fixed["goodbye"], config.GOODBYE_GESTURE)
+            workflow = getattr(self, "workflow", None)
+            early = reason == "experimenter" and (workflow is None or not workflow.complete)
+            kind = "early_goodbye" if early else "goodbye"
+            try:
+                self._say_fixed(kind, self.fixed[kind], config.GOODBYE_GESTURE)
+            except Exception as e:
+                #A playback failure must not prevent session logging or robot cleanup.
+                self.log.event("goodbye_error", kind=kind, error=repr(e))
         t_end = time.perf_counter()
         self.log.event(
             "session_end",
@@ -304,6 +325,12 @@ class Session:
         matched = [p.pattern for p in self.identity_patterns if text and p.search(text)]
         if matched:
             self.log.event("identity_question", turn=self.turn, text=text, patterns=matched)
+        if (text and getattr(self, "workflow", None)
+                and self.workflow.current.get("completion") == "talk"):
+            step = self.workflow.current
+            self.log.event("tutorial_control_passed", step_id=step["step_id"], control="talk", source=source)
+            self._complete_current_step(step, timer)
+            return
         if not text:
             if config.EMPTY_TRANSCRIPT_MESSAGE is None:
                 self.log.event("empty_transcript_ignored", turn=self.turn)
@@ -314,6 +341,8 @@ class Session:
 
     #streams the model reply: gesture on line 1, then speech sentence by sentence
     def _respond(self, content, timer, source):
+        if getattr(self, "workflow", None):
+            content = self.workflow.dialogue_context() + "\n\n" + content
         utterance = self.speech.start_utterance(f"turn{self.turn:03d}", timer,
                                                 on_playback_start=self.inputs.mark_speaking)
         self.current_utterance = utterance
@@ -353,6 +382,8 @@ class Session:
 
     # ------------------------------------------------------------ build check
     def _check(self, t_press, key):
+        if getattr(self, "workflow", None):
+            return self._check_step(t_press, key)
         self.checks += 1
         n = self.checks
         timer = StageTimer(self.log, "check", n, t_start=t_press)
@@ -406,6 +437,108 @@ class Session:
         self._respond(self.vision.describe_diff(diff), timer, source="check")
         self.inputs.finish_busy()
 
+    def _announce_step(self):
+        step = self.workflow.current
+        self.log.event("step_start", activity=step["activity"], step_id=step["step_id"],
+                       reference_sha256=step["reference_sha256"])
+        #Discard dialogue history from the previous step/activity.
+        from dialogue import DialogueModel
+        from build_workflow import workflow_system_prompt
+        self.dialogue = DialogueModel(self.client, workflow_system_prompt())
+        self._say_fixed("step_instruction", self.workflow.announcement())
+
+    def _say_workflow_feedback(self, step, kind, reason="", next_title=None):
+        from workflow_feedback import generate_feedback
+        fallbacks = {
+            "step_correct": "That's it, nice work!",
+            "activity_complete": "Nice work, you finished it! Ready to try the next build?",
+            "session_complete": "You did it! Thanks for building with me. That was fun!",
+            "retry": "Not quite yet. " + (step.get("hint") or "Let's check the placement against the instruction and try again."),
+        }
+        try:
+            text = generate_feedback(self.client, step, kind, reason, next_title)
+            fallback = False
+        except Exception as e:
+            self.log.event("feedback_error", kind=kind, error=repr(e))
+            text, fallback = fallbacks[kind], True
+        self.log.event("workflow_feedback", activity=step["activity"], step_id=step["step_id"],
+                       kind=kind, text=text, fallback=fallback, model=config.LLM_MODEL)
+        self._say_fixed("workflow_" + kind, text)
+
+    def _check_step(self, t_press, key):
+        from step_vision import compare_step
+        self.checks += 1
+        n = self.checks
+        step = self.workflow.current
+        timer = StageTimer(self.log, "check", n, t_start=t_press)
+        timer.mark("bumper_press", t_press)
+        self.log.event("check_start", check=n, key=key, activity=step["activity"], step_id=step["step_id"])
+        if step.get("completion") == "talk":
+            self._say_fixed("tutorial_reminder", "We'll practice checking next. First, hold the bumper on my foot that says talk while you speak, then let go.")
+            timer.write(skipped="tutorial_talk_first")
+            self.inputs.finish_busy()
+            return
+        try:
+            self._say_fixed("look", self.fixed["look"][(n - 1) % len(self.fixed["look"])])
+            self.inputs.set_state(CHECKING)
+            if not self.nao.wait_for_gestures():
+                self.nao.stop_gestures()
+                if not self.nao.wait_for_gestures():
+                    raise RuntimeError("Robot is still moving")
+            if not self.dry_run:
+                self.nao.set_head_pose(wait=True)
+            path = self.log.image_path(n)
+            method = self._capture(path)
+            current = self.vision.preprocess_image(path)
+            with open(self.log.image_path(n, "_sent"), "wb") as f:
+                f.write(current)
+            if step.get("completion") == "check":
+                result = {"verdict": "yes", "reason": "Check control practiced and photo captured; no build correctness evaluated."}
+                info = {"mode": "controls_tutorial"}
+            else:
+                reference = self.vision.preprocess_image(step["reference_photo"])
+                #Fail closed if a reference is edited during the session.
+                if sha256_file(step["reference_photo"]) != step["reference_sha256"]:
+                    raise RuntimeError("Reference changed; restart the session to load the updated workflow")
+                result, info = compare_step(self.client, current, reference, step["expected"])
+            self.log.event("step_check_result", check=n, activity=step["activity"], step_id=step["step_id"],
+                           result=result, vision=info, image=path, capture_method=method,
+                           reference_sha256=step["reference_sha256"])
+        except Exception as e:
+            self.log.event("check_error", check=n, activity=step["activity"], step_id=step["step_id"], error=repr(e))
+            timer.write(error="step_check")
+            self._say_fixed("check_failed", "I couldn't check that photo. Please clear the view and press the bumper on my foot that says check to try again.")
+            self.inputs.finish_busy()
+            return
+        timer.mark("vision_done")
+        verdict = result["verdict"]
+        if verdict == "yes":
+            self._complete_current_step(step, timer)
+            return
+        elif verdict == "no":
+            self._say_workflow_feedback(step, "retry", reason=result["reason"])
+            self._say_fixed("step_instruction", self.workflow.announcement(include_start=False))
+        else:
+            self._say_fixed("step_uncertain", "I can't see clearly enough to check. Move your hands away and press the bumper on my foot that says check to try again.")
+        timer.write()
+        self.inputs.finish_busy()
+
+    def _complete_current_step(self, step, timer):
+        last_in_activity = step["number"] == step["count"]
+        finished = self.workflow.advance("yes")
+        if finished:
+            self._say_workflow_feedback(step, "session_complete")
+            timer.write()
+            self.end("workflow_complete", say_goodbye=False)
+            return
+        if last_in_activity:
+            self._say_workflow_feedback(step, "activity_complete", next_title=self.workflow.current["title"])
+        else:
+            self._say_workflow_feedback(step, "step_correct")
+        self._announce_step()
+        timer.write()
+        self.inputs.finish_busy()
+
     #saves the camera image to local_path; returns the method used
     def _capture(self, local_path):
         if self.dry_run:
@@ -431,27 +564,48 @@ class Session:
 
 
 def parse_args(argv=None):
+    from build_workflow import BUILDS_DIR, ACTIVITIES
     parser = argparse.ArgumentParser(description="Run one Mega Bloks build session with the NAO.")
     parser.add_argument("--ip", help="robot IP (not needed with --dry-run)")
-    parser.add_argument("--pid", required=True, help="participant ID (also the data folder name)")
-    parser.add_argument("--condition", required=True, choices=["ai", "human"],
+    parser.add_argument("--pid", help="participant ID (required outside photo mode)")
+    parser.add_argument("--condition", choices=["ai", "human"],
                         help="study condition; only written to the log")
     parser.add_argument("--force-new", action="store_true",
                         help="if the participant folder exists, create a timestamped subfolder instead of refusing")
     parser.add_argument("--dry-run", action="store_true", help="typed input and a local image, no robot")
     parser.add_argument("--image", help="dry run: image file used for build checks")
     parser.add_argument("--no-tts", action="store_true", help="dry run: print robot speech instead of synthesizing it")
+    parser.add_argument("--builds-dir", default=str(BUILDS_DIR), help="folder containing tutorial and three builds")
+    parser.add_argument("--activity", choices=ACTIVITIES, help="optional single activity for rehearsal; default runs all four")
+    parser.add_argument("--legacy-build", action="store_true", help="run the old single four-block demo")
+    parser.add_argument("--photo-mode", action="store_true", help="head-tap camera only; Ctrl+C makes a ZIP for upload")
+    parser.add_argument("--photo-dir", help="output parent folder for --photo-mode (default: photo_sessions beside this script)")
     args = parser.parse_args(argv)
+    if args.photo_mode:
+        if not args.ip:
+            parser.error("--photo-mode requires --ip")
+        if args.dry_run or args.no_tts or args.legacy_build or args.activity or args.image or args.pid or args.condition or args.force_new:
+            parser.error("--photo-mode runs by itself; use --ip and optionally --photo-dir")
+        return args
+    if args.photo_dir:
+        parser.error("--photo-dir is only used with --photo-mode")
+    if not args.pid or not args.condition:
+        parser.error("--pid and --condition are required for participant sessions")
     if not args.dry_run and not args.ip:
         parser.error("--ip is required unless --dry-run is set")
     if args.no_tts and not args.dry_run:
         parser.error("--no-tts is only allowed with --dry-run")
+    if args.legacy_build and args.activity:
+        parser.error("--activity cannot be used with --legacy-build")
     return args
 
 
 def main(argv=None):
     args = parse_args(argv)
-    if not args.dry_run:
+    if args.photo_mode:
+        from photo_mode import PHOTO_DIR, run_photo_mode
+        return run_photo_mode(args.ip, args.photo_dir or PHOTO_DIR)
+    if not args.dry_run and args.legacy_build:
         problems = placeholder_problems()
         if problems:
             print("Not ready for a real session:")
@@ -462,6 +616,9 @@ def main(argv=None):
         session = Session(args)
     except ParticipantFolderExists as e:
         print(e)
+        return 1
+    except (ValueError, OSError) as e:
+        print(f"Not ready: {e}")
         return 1
     try:
         session.run()

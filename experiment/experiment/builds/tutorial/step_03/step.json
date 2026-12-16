@@ -1,0 +1,7 @@
+{
+  "instruction": "Place the light blue square block with four studs in front of me.",
+  "expected": "Participant places a light blue block down infront of the robot and preforms a check.",
+  "hint": "Please place the light blue block that is a square in front of me!",
+  "reference_photo": "tut1.jpg",
+  "ready": true
+}

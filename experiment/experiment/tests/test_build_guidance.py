@@ -1,5 +1,6 @@
 """Offline regression tests: python -m unittest discover -s tests -v."""
 import io
+import json
 import sys
 import unittest
 from collections import Counter
@@ -11,6 +12,7 @@ import config
 import vision
 from nao_proxy import NaoProxy, photo_result_path
 from run_session import Session
+from inputs import InputManager, RECORDING, PROCESSING, SPEAKING
 
 
 class BuildTests(unittest.TestCase):
@@ -20,12 +22,12 @@ class BuildTests(unittest.TestCase):
             {**{k: v for k, v in b.items() if k not in ("id", "front_visible")}, "visibility": "visible"}
             for b in self.target["blocks"]]}
 
-    def test_pillar_uses_exact_inventory(self):
+    def test_wall_uses_exact_inventory(self):
         self.assertEqual(Counter((b["color"], b["type"]) for b in self.target["blocks"]),
-                         {("light_blue", "2x2"): 2, ("red", "1x2"): 4, ("blue", "1x4"): 2})
-        self.assertEqual({b["layer"] for b in self.target["blocks"]}, set(range(5)))
+                         {("light_blue", "2x2"): 2, ("red", "1x2"): 2})
+        self.assertEqual({b["layer"] for b in self.target["blocks"]}, {0, 1})
 
-    def test_correct_pillar(self):
+    def test_correct_wall(self):
         self.assertEqual(vision.validate_observation(self.obs), [])
         self.assertTrue(vision.compare_build(self.obs, self.target)["match"])
 
@@ -39,14 +41,14 @@ class BuildTests(unittest.TestCase):
         self.obs["blocks"].pop()
         diff = vision.compare_build(self.obs, self.target)
         self.assertFalse(diff["match"])
-        self.assertEqual(diff["missing"], ["red_top_back"])
+        self.assertEqual(diff["missing"], ["right_red"])
 
     def test_light_blue_is_distinct(self):
         self.obs["blocks"][0]["color"] = "blue"
         self.assertFalse(vision.compare_build(self.obs, self.target)["match"])
 
     def test_rotated_long_piece(self):
-        self.obs["blocks"][1]["orientation"] = 90
+        self.obs["blocks"][2]["orientation"] = 90
         diff = vision.compare_build(self.obs, self.target)
         self.assertFalse(diff["match"])
         self.assertTrue(diff["wrong"][0]["issues"]["rotate"])
@@ -77,6 +79,28 @@ class BuildTests(unittest.TestCase):
         self.assertNotIn("Not placed yet", text)
         self.assertIn("clearer view", text)
 
+    def test_red_on_wrong_row_cannot_complete(self):
+        self.obs["blocks"][2]["y"] = 1
+        self.assertFalse(vision.compare_build(self.obs, self.target)["match"])
+
+    def test_offset_red_cannot_complete(self):
+        self.obs["blocks"][2]["x"] += 1
+        self.assertFalse(vision.compare_build(self.obs, self.target)["match"])
+
+    def test_uncertain_view_does_not_suggest_fix_for_other_block(self):
+        self.obs["blocks"][0].update(color="unknown", x=None, visibility="not_visible")
+        self.obs["blocks"][2]["y"] = 1
+        text = vision.describe_diff(vision.compare_build(self.obs, self.target))
+        self.assertIn("clearer view", text)
+        self.assertNotIn("Needs fixing:", text)
+        self.assertNotIn("Not placed yet", text)
+
+    def test_partial_symmetric_build_cannot_complete(self):
+        self.obs["blocks"] = self.obs["blocks"][:1]
+        diff = vision.compare_build(self.obs, self.target)
+        self.assertTrue(diff["alignment_ambiguous"])
+        self.assertFalse(diff["match"])
+
     def test_malformed_observation_is_rejected(self):
         self.obs["blocks"] = [None]
         self.assertTrue(vision.validate_observation(self.obs))
@@ -88,6 +112,93 @@ class BuildTests(unittest.TestCase):
         image = Image.new("RGB", (1280, 960), "lightblue")
         jpeg = vision.preprocess_image(image)
         self.assertEqual(Image.open(io.BytesIO(jpeg)).size, (1280, 960))
+
+
+class BumperControlTests(unittest.TestCase):
+    def setUp(self):
+        self.inputs = InputManager(Mock())
+        self.callbacks = {}
+        nao = Mock()
+
+        def subscribe(key, callback):
+            self.callbacks[key] = callback
+            return True
+
+        nao.subscribe.side_effect = subscribe
+        self.inputs.attach(nao)
+
+    def test_only_left_talk_and_right_check_are_subscribed(self):
+        self.assertEqual(set(self.callbacks), {"LeftBumperPressed", "RightBumperPressed"})
+        self.assertEqual(self.inputs.talk_key, "LeftBumperPressed")
+        self.assertEqual(self.inputs.check_keys, ["RightBumperPressed"])
+
+    def test_left_bumper_hold_and_release_records_without_camera_check(self):
+        self.callbacks["LeftBumperPressed"](1.0)
+        self.assertEqual(self.inputs.state, RECORDING)
+        self.assertEqual(self.inputs.events.get_nowait()[0], "talk_press")
+        self.callbacks["LeftBumperPressed"](0.0)
+        self.assertEqual(self.inputs.state, PROCESSING)
+        self.assertEqual(self.inputs.events.get_nowait()[0], "talk_release")
+        self.assertTrue(self.inputs.events.empty())
+
+    def test_right_bumper_requests_only_one_check(self):
+        self.callbacks["RightBumperPressed"](1.0)
+        event = self.inputs.events.get_nowait()
+        self.assertEqual((event[0], event[2]), ("check", "RightBumperPressed"))
+        self.callbacks["RightBumperPressed"](0.0)
+        self.assertTrue(self.inputs.events.empty())
+
+    def test_right_bumper_is_ignored_while_left_bumper_records(self):
+        self.callbacks["LeftBumperPressed"](1.0)
+        self.inputs.events.get_nowait()
+        self.callbacks["RightBumperPressed"](1.0)
+        self.assertEqual(self.inputs.state, RECORDING)
+        self.assertTrue(self.inputs.events.empty())
+
+    def test_left_bumper_is_ignored_while_speaking(self):
+        self.inputs.set_state(SPEAKING)
+        self.callbacks["LeftBumperPressed"](1.0)
+        self.callbacks["LeftBumperPressed"](0.0)
+        self.assertTrue(self.inputs.events.empty())
+        self.assertEqual(self.inputs.state, SPEAKING)
+
+
+class ReferenceContextTests(unittest.TestCase):
+    def test_step_reference_is_readable_from_another_working_directory(self):
+        import os
+        from build_workflow import BuildWorkflow
+        photo = next(s["reference_photo"] for s in BuildWorkflow().steps if s["reference_photo"])
+        previous = os.getcwd()
+        try:
+            os.chdir(Path(config.EXPERIMENT_DIR).parent)
+            jpeg = vision.preprocess_image(photo)
+            self.assertTrue(jpeg.startswith(b"\xff\xd8"))
+        finally:
+            os.chdir(previous)
+
+    def test_reference_and_live_photo_are_separate_and_empty_observation_stays_empty(self):
+        client = Mock()
+        empty = {"scene_clear": True, "notes": "No blocks visible.", "blocks": []}
+        client.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(empty)))]
+        obs, info = vision.extract_build(client, b"live", reference_jpeg=b"reference", retries=0)
+        content = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        self.assertIn("TARGET REFERENCE ONLY", content[0]["text"])
+        self.assertIn("SECOND image", content[0]["text"])
+        self.assertEqual(content[1]["image_url"]["url"], vision._data_url(b"reference"))
+        self.assertEqual(content[3]["image_url"]["url"], vision._data_url(b"live"))
+        self.assertEqual(obs["blocks"], [])
+        self.assertTrue(info["with_reference"])
+        self.assertFalse(vision.compare_build(obs, vision.load_target())["match"])
+
+    def test_no_reference_sends_only_live_photo(self):
+        client = Mock()
+        client.chat.completions.create.return_value.choices = [Mock(message=Mock(content=json.dumps(
+            {"scene_clear": True, "notes": "", "blocks": []})))]
+        _, info = vision.extract_build(client, b"live", retries=0)
+        content = client.chat.completions.create.call_args.kwargs["messages"][1]["content"]
+        self.assertEqual(len(content), 2)
+        self.assertEqual(content[1]["image_url"]["url"], vision._data_url(b"live"))
+        self.assertFalse(info["with_reference"])
 
 
 class MotionTests(unittest.TestCase):

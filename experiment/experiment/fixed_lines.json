@@ -1,0 +1,11 @@
+{
+  "_comment": "Shared session phrases; independent of legacy prompts and per-step build references.",
+  "greeting": "Hi, I'm Nao. Let's build together! Hold the bumper on my foot that says talk, then let go when you're done speaking. Press the bumper on my foot that says check when you'd like me to look.",
+  "look": [
+    "Okay, let me take a look.",
+    "Let me check that.",
+    "One moment, I'm looking now."
+  ],
+  "goodbye": "That matches. Nice work, we're all done.",
+  "early_goodbye": "Aw, it looks like we're out of time! Thank you for building with me. I had a lot of fun!"
+}

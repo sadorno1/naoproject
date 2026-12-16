@@ -22,8 +22,9 @@ ROBOT_PHOTO_NAME = "check"
 # ---------------------------------------------------------------- sensors
 #ALL sensor key names live here, because they differ between NAO versions.
 #verify them on your robot with tools/sensor_probe.py before the pilot
-TALK_SENSOR_KEY = "FrontTactilTouched"
-CHECK_SENSOR_KEYS = ["LeftBumperPressed", "RightBumperPressed"]
+#Left/right are NAO's own sides (mirrored for a participant facing NAO).
+TALK_SENSOR_KEY = "LeftBumperPressed"
+CHECK_SENSOR_KEYS = ["RightBumperPressed"]
 
 #keys sensor_probe.py listens to, in addition to whatever ALMemory reports on this robot
 PROBE_SENSOR_KEYS = [
@@ -92,7 +93,7 @@ GOODBYE_GESTURE = None                #None = no gesture with the fixed goodbye
 # ---------------------------------------------------------------- session
 HARD_CAP_MINUTES = None               #None = off (default). a number ends the session after that many minutes
 SAY_GOODBYE_ON_HARD_CAP = True
-SAY_GOODBYE_ON_EXPERIMENTER_END = False
+SAY_GOODBYE_ON_EXPERIMENTER_END = True  #q ends an unfinished session with the early_goodbye line
 EXPERIMENTER_END_KEY = "q"
 #after the fixed greeting, have the model give the first build step immediately
 FIRST_STEP_AFTER_GREETING = True
@@ -113,7 +114,11 @@ VISION_RETRIES = 1
 
 TTS_MODEL = "tts-1"
 TTS_VOICE = "sage"
-TTS_FORMAT = "mp3"
+TTS_FORMAT = "wav"                    #16-bit PCM WAV enables local loudness adjustment without extra packages
+TTS_NORMALIZE = True
+TTS_TARGET_RMS_DBFS = -18.0           #desired average signal level; peak ceiling always takes priority
+TTS_PEAK_DBFS = -1.0                 #leave headroom to avoid digital clipping
+TTS_MAX_GAIN_DB = 12.0               #at most 4x amplitude; does not change NAO's hardware volume
 TTS_CANDIDATES = ["tts-1", "gpt-4o-mini-tts"]
 
 #"gpt-4o-mini-transcribe", "whisper-1", or "faster-whisper" (local, needs requirements-local-stt.txt)
@@ -131,19 +136,21 @@ VIDEO_RESOLUTION = 2                  #ALVideoDevice: 2 = 640x480
 IMAGE_MAX_SIDE = 1280
 IMAGE_JPEG_QUALITY = 95
 VIDEO_WARMUP_S = 0.6                 #let exposure settle before requesting a video frame
-REFERENCE_PHOTO_PATH = None           #optional photo of the correct build, shown to the vision model
+#Optional reference for the legacy checker only. The current workflow uses each step's own photo.
+REFERENCE_PHOTO_PATH = None
 #which side of the build the participant sits on, used to turn stud offsets into left/right words
 #"facing" = across from the robot (left/right mirrored), "same_side" = next to the robot
 PARTICIPANT_SIDE = "facing"
 
 # ---------------------------------------------------------------- files
-PROMPTS_DIR = os.path.join(EXPERIMENT_DIR, "prompts")
+#Archived text assets used only by --legacy-build and its regression tests.
+PROMPTS_DIR = os.path.join(EXPERIMENT_DIR, "legacy_prompts")
 SYSTEM_PROMPT_PATH = os.path.join(PROMPTS_DIR, "system_prompt.txt")
 TARGET_DESCRIPTION_PATH = os.path.join(PROMPTS_DIR, "target_description.txt")
 TARGET_STRUCTURE_PATH = os.path.join(PROMPTS_DIR, "target_structure.json")
 STRUCTURE_SCHEMA_PATH = os.path.join(PROMPTS_DIR, "structure_schema.json")
 VISION_PROMPT_PATH = os.path.join(PROMPTS_DIR, "vision_prompt.txt")
-FIXED_LINES_PATH = os.path.join(PROMPTS_DIR, "fixed_lines.json")
+FIXED_LINES_PATH = os.path.join(EXPERIMENT_DIR, "fixed_lines.json")
 DATA_DIR = os.path.join(EXPERIMENT_DIR, "data")
 AUDIO_CACHE_DIR = os.path.join(EXPERIMENT_DIR, "audio_cache")
 TMP_DIR = os.path.join(EXPERIMENT_DIR, "tmp")
