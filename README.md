@@ -4,6 +4,12 @@ NAO guides a participant through a tutorial and three Mega Bloks builds. The tut
 
 The current robot workflow and research analyzer are available on **`main`**; **`molly`** remains the development branch. The authored activities contain **19 steps and 17 reference photos**: two control exercises, three tutorial placements, four build-1 placements, and five placements each for builds 2 and 3. Camera accuracy and spoken instructions still need rehearsal on NAO. Recorded participant trials, interview transcripts and generated participant reports are not included in this checkout; obtain research data separately through the team's approved storage. The photos under `builds/` are authored step references.
 
+## Demo video
+
+[Watch the earlier NAO demo](https://drive.google.com/file/d/1tWsVY2K5dTFUNsXjIQ5FXgopgV_XcIl8/view?usp=sharing)
+
+This video accompanies the earlier "WORKS W VIDEO" version. The current tutorial, foot-bumper controls and three-build workflow are described below.
+
 ## Quick start: take photos for upload
 
 From your Linux repository folder:
